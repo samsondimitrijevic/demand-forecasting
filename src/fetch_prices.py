@@ -1,31 +1,47 @@
+import time
 import requests
 import pandas as pd
-
-url = "https://api.energy-charts.info/price"
-params = {"bzn": "CH", "start": "2026-12-01", "end": "2026-12-02"}
-
-response = requests.get(url, params=params, timeout=30)
-response.raise_for_status()
-data = response.json()
-
-df = pd.DataFrame({
-    "time_utc": pd.to_datetime(data["unix_seconds"], unit="s", utc=True),
-    "price_eur_mwh": data["price"],
-})
-
-print(df.head())
-print("Rows:", len(df))
-
 import psycopg
+from dotenv import load_dotenv
 
-df = df.dropna()
+load_dotenv()
 
-with psycopg.connect(host="localhost", dbname="energy", user="postgres") as conn:
-    with conn.cursor() as cur:
-        cur.executemany(
-            """INSERT INTO day_ahead_prices (time_utc, price_eur_mwh)
-               VALUES (%s, %s)
-               ON CONFLICT (time_utc) DO NOTHING""",
-            df[["time_utc", "price_eur_mwh"]].itertuples(index=False),
-        )
-print("Saved to PostgreSQL")
+URL = "https://api.energy-charts.info/price"
+
+
+def fetch_prices(start, end):
+    params = {"bzn": "CH", "start": start, "end": end}
+    for attempt in range(5):
+        response = requests.get(URL, params=params, timeout=60)
+        if response.status_code != 429:
+            break
+        print("Too many requests, waiting 60 seconds...")
+        time.sleep(60)
+    response.raise_for_status()
+    data = response.json()
+    df = pd.DataFrame({
+        "time_utc": pd.to_datetime(data["unix_seconds"], unit="s", utc=True),
+        "price_eur_mwh": data["price"],
+    })
+    return df.dropna()
+
+
+def save_prices(df):
+    with psycopg.connect(host="localhost", dbname="energy", user="postgres") as conn:
+        with conn.cursor() as cur:
+            cur.executemany(
+                """INSERT INTO day_ahead_prices (time_utc, price_eur_mwh)
+                   VALUES (%s, %s)
+                   ON CONFLICT (time_utc) DO NOTHING""",
+                df[["time_utc", "price_eur_mwh"]].itertuples(index=False),
+            )
+
+
+if __name__ == "__main__":
+    months = pd.date_range("2025-01-01", "2026-12-01", freq="MS")
+    for month_start in months:
+        month_end = month_start + pd.offsets.MonthEnd(1)
+        df = fetch_prices(month_start.strftime("%Y-%m-%d"), month_end.strftime("%Y-%m-%d"))
+        save_prices(df)
+        print(month_start.strftime("%Y-%m"), "rows:", len(df))
+        time.sleep(10)
