@@ -36,6 +36,19 @@ def save_prices(df):
                 df[["time_utc", "price_eur_mwh"]].itertuples(index=False),
             )
 
+# function to compute the average price per day
+def compute_daily_average():
+    with psycopg.connect(host="localhost", dbname="energy", user="postgres") as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """SELECT time_utc::date AS day, AVG(price_eur_mwh) AS avg_price
+                   FROM day_ahead_prices
+                   GROUP BY day
+                   ORDER BY day"""
+            )
+            daily_avg = cur.fetchall()
+            return daily_avg
+
 
 if __name__ == "__main__":
     months = pd.date_range("2025-01-01", "2026-12-01", freq="MS")
@@ -45,3 +58,4 @@ if __name__ == "__main__":
         save_prices(df)
         print(month_start.strftime("%Y-%m"), "rows:", len(df))
         time.sleep(10)
+
