@@ -1,0 +1,14 @@
+CREATE VIEW hourly_dataset AS
+SELECT p.hour AS time_utc,
+       p.price_eur_mwh,
+       w.temperature_c,
+       w.wind_speed_100m_kmh,
+       w.solar_radiation_wm2
+FROM (
+    SELECT date_trunc('hour', time_utc) AS hour,
+           ROUND(AVG(price_eur_mwh), 2) AS price_eur_mwh
+    FROM day_ahead_prices
+    GROUP BY 1
+) AS p
+LEFT JOIN weather_hourly AS w
+       ON w.time_utc = p.hour;
