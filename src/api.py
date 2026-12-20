@@ -1,3 +1,4 @@
+import os
 from datetime import date
 
 import psycopg
@@ -16,7 +17,7 @@ def health():
 
 @app.get("/forecast/{day}")
 def forecast(day: date):
-    with psycopg.connect(host="localhost", dbname="energy", user="postgres") as conn:
+    with psycopg.connect(host=os.getenv("DB_HOST", "localhost"), dbname="energy", user="postgres") as conn:
         rows = conn.execute(
             """SELECT time_utc, p10, p50, p90 FROM forecasts
                WHERE (time_utc AT TIME ZONE 'Europe/Zurich')::date = %s
