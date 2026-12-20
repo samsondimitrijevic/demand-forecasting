@@ -85,3 +85,18 @@ for name, col in [("Perfect foresight", "price_eur_mwh"),
                   ("LightGBM", "pred_lgbm")]:
     total = sum(day_profit(g[col], g["price_eur_mwh"]) for _, g in test.groupby("day"))
     print(f"{name}: {total * EUR_TO_CHF:,.0f} CHF earned after wear")
+
+rows = [(t, float(r.p10), float(r.p50), float(r.p90))
+    for t, r in test_q[["p10", "p50", "p90"]].iterrows()]
+
+with psycopg.connect(host="localhost", dbname="energy", user="postgres") as conn:
+    conn.cursor().executemany(
+        """INSERT INTO forecasts (time_utc, p10, p50, p90)
+           VALUES (%s, %s, %s, %s)
+           ON CONFLICT (time_utc) DO UPDATE
+           SET p10 = EXCLUDED.p10, p50 = EXCLUDED.p50,
+               p90 = EXCLUDED.p90, created_at = now()""",
+        rows,
+    )
+
+print("Forecast rows saved:", len(rows))

@@ -12,3 +12,11 @@ FROM (
 ) AS p
 LEFT JOIN weather_hourly AS w
        ON w.time_utc = p.hour;
+
+CREATE TABLE forecasts (
+    time_utc TIMESTAMPTZ PRIMARY KEY,
+    p10 NUMERIC,
+    p50 NUMERIC,
+    p90 NUMERIC,
+    created_at TIMESTAMPTZ DEFAULT now()
+); 
