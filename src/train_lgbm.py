@@ -72,3 +72,32 @@ print(f"Below P10: {below:.0%} (target 10%)")
 print(f"Inside P10-P90: {inside:.0%} (target 80%)")
 print(f"Above P90: {above:.0%} (target 10%)")
 print(f"Average range width: {(test_q['p90'] - test_q['p10']).mean():.1f} EUR/MWh")
+
+EUR_TO_CHF = 0.93
+WEAR_EUR_PER_MWH = 20
+EFFICIENCY = 0.9
+
+
+def day_profit(forecast, actual):
+    f = forecast.to_numpy()
+    a = actual.to_numpy()
+    best_gain, plan = 0, None
+    for i in range(len(f) - 1):
+        for j in range(i + 2, len(f) - 1):
+            gain = EFFICIENCY * (f[j] + f[j + 1]) - (f[i] + f[i + 1]) - WEAR_EUR_PER_MWH * 2
+            if gain > best_gain:
+                best_gain, plan = gain, (i, j)
+    if plan is None:
+        return 0.0
+    i, j = plan
+    return EFFICIENCY * (a[j] + a[j + 1]) - (a[i] + a[i + 1]) - WEAR_EUR_PER_MWH * 2
+
+
+test["pred_lgbm"] = pred
+test["day"] = test.index.tz_convert("Europe/Zurich").date
+
+for name, col in [("Perfect foresight", "price_eur_mwh"),
+                  ("Baseline (yesterday)", "lag_24"),
+                  ("LightGBM", "pred_lgbm")]:
+    total = sum(day_profit(g[col], g["price_eur_mwh"]) for _, g in test.groupby("day"))
+    print(f"{name}: {total * EUR_TO_CHF:,.0f} CHF earned after wear")
