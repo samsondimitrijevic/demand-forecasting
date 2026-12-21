@@ -215,3 +215,67 @@ output "first_subnet" {
 output "job_sg" {
   value = aws_security_group.job.id
 }
+
+variable "alert_email" {
+  type = string
+}
+
+resource "aws_sns_topic" "alerts" {
+  name = "forecast-alerts"
+}
+
+resource "aws_sns_topic_subscription" "email" {
+  topic_arn = aws_sns_topic.alerts.arn
+  protocol  = "email"
+  endpoint  = var.alert_email
+}
+
+resource "aws_cloudwatch_log_metric_filter" "problems" {
+  name           = "job-problems"
+  log_group_name = aws_cloudwatch_log_group.job.name
+  pattern        = "?ALERT ?Traceback"
+
+  metric_transformation {
+    name      = "JobProblems"
+    namespace = "Forecast"
+    value     = "1"
+  }
+}
+
+resource "aws_cloudwatch_log_metric_filter" "success" {
+  name           = "job-success"
+  log_group_name = aws_cloudwatch_log_group.job.name
+  pattern        = "\"Forecast for\""
+
+  metric_transformation {
+    name      = "JobSuccess"
+    namespace = "Forecast"
+    value     = "1"
+  }
+}
+
+resource "aws_cloudwatch_metric_alarm" "problems" {
+  alarm_name          = "forecast-job-problem"
+  namespace           = "Forecast"
+  metric_name         = "JobProblems"
+  statistic           = "Sum"
+  period              = 3600
+  evaluation_periods  = 1
+  threshold           = 1
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = [aws_sns_topic.alerts.arn]
+}
+
+resource "aws_cloudwatch_metric_alarm" "missing_run" {
+  alarm_name          = "forecast-job-did-not-run"
+  namespace           = "Forecast"
+  metric_name         = "JobSuccess"
+  statistic           = "Sum"
+  period              = 86400
+  evaluation_periods  = 1
+  threshold           = 1
+  comparison_operator = "LessThanThreshold"
+  treat_missing_data  = "breaching"
+  alarm_actions       = [aws_sns_topic.alerts.arn]
+}
