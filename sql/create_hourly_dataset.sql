@@ -20,3 +20,11 @@ CREATE TABLE forecasts (
     p90 NUMERIC,
     created_at TIMESTAMPTZ DEFAULT now()
 ); 
+
+CREATE TABLE daily_metrics (
+    day DATE PRIMARY KEY,
+    mae NUMERIC,
+    inside_p10_p90 NUMERIC,
+    hours INT,
+    created_at TIMESTAMPTZ DEFAULT now()
+);

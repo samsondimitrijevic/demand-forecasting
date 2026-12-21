@@ -135,9 +135,40 @@ def save_forecast(new):
     return len(rows)
 
 
+def check_day(day):
+    with psycopg.connect(**DB) as conn:
+        rows = conn.execute(
+            """SELECT f.p10, f.p50, f.p90, AVG(p.price_eur_mwh)
+               FROM forecasts f
+               JOIN day_ahead_prices p
+                 ON date_trunc('hour', p.time_utc) = f.time_utc
+               WHERE (f.time_utc AT TIME ZONE 'Europe/Zurich')::date = %s
+               GROUP BY f.time_utc, f.p10, f.p50, f.p90""",
+            (day,),
+        ).fetchall()
+        if not rows:
+            print(f"No forecast to check for {day}")
+            return
+        df = pd.DataFrame(rows, columns=["p10", "p50", "p90", "price"]).astype(float)
+        mae = (df["price"] - df["p50"]).abs().mean()
+        inside = ((df["price"] >= df["p10"]) & (df["price"] <= df["p90"])).mean()
+        conn.execute(
+            """INSERT INTO daily_metrics (day, mae, inside_p10_p90, hours)
+               VALUES (%s, %s, %s, %s)
+               ON CONFLICT (day) DO UPDATE
+               SET mae = EXCLUDED.mae, inside_p10_p90 = EXCLUDED.inside_p10_p90,
+                   hours = EXCLUDED.hours, created_at = now()""",
+            (day, float(mae), float(inside), len(df)),
+        )
+    print(f"Check {day}: MAE {mae:.1f} EUR/MWh, inside P10-P90 {inside:.0%} ({len(df)} h)")
+    if mae > 50 or inside < 0.5:
+        print(f"ALERT: forecast quality dropped on {day}")
+
+
 if __name__ == "__main__":
     print("Price rows fetched:", update_prices())
     print("Weather rows saved:", update_weather())
+    check_day((pd.Timestamp.now(tz="Europe/Zurich") - pd.Timedelta(days=1)).date())
     df = add_features(load_data())
     tomorrow, new = forecast_tomorrow(df)
     print(f"Forecast for {tomorrow}: {save_forecast(new)} hours saved")
