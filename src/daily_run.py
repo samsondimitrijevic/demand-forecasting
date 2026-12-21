@@ -1,0 +1,143 @@
+import os
+
+import lightgbm as lgb
+import numpy as np
+import pandas as pd
+import psycopg
+import requests
+from dotenv import load_dotenv
+from fetch_prices import fetch_prices
+
+load_dotenv()
+
+DB = dict(host=os.getenv("DB_HOST", "localhost"), dbname="energy", user="postgres")
+FEATURES = ["hour", "day_of_week", "lag_24_diff", "lag_168_diff",
+            "temperature_c", "wind_speed_100m_kmh", "solar_radiation_wm2"]
+
+
+def update_prices():
+    today = pd.Timestamp.now(tz="Europe/Zurich").normalize()
+    start = (today - pd.Timedelta(days=7)).strftime("%Y-%m-%d")
+    end = today.strftime("%Y-%m-%d")
+    df = fetch_prices(start, end)
+    with psycopg.connect(**DB) as conn:
+        conn.cursor().executemany(
+            """INSERT INTO day_ahead_prices (time_utc, price_eur_mwh)
+               VALUES (%s, %s)
+               ON CONFLICT (time_utc) DO NOTHING""",
+            df[["time_utc", "price_eur_mwh"]].itertuples(index=False),
+        )
+    return len(df)
+
+
+def update_weather():
+    params = {
+        "latitude": 47.37,
+        "longitude": 8.55,
+        "hourly": "temperature_2m,wind_speed_100m,shortwave_radiation",
+        "timezone": "UTC",
+        "past_days": 14,
+        "forecast_days": 2,
+    }
+    response = requests.get("https://api.open-meteo.com/v1/forecast", params=params, timeout=60)
+    response.raise_for_status()
+    hourly = response.json()["hourly"]
+    rows = list(zip(pd.to_datetime(hourly["time"], utc=True), hourly["temperature_2m"],
+                    hourly["wind_speed_100m"], hourly["shortwave_radiation"]))
+    with psycopg.connect(**DB) as conn:
+        conn.cursor().executemany(
+            """INSERT INTO weather_hourly
+               (time_utc, temperature_c, wind_speed_100m_kmh, solar_radiation_wm2)
+               VALUES (%s, %s, %s, %s)
+               ON CONFLICT (time_utc) DO UPDATE
+               SET temperature_c = EXCLUDED.temperature_c,
+                   wind_speed_100m_kmh = EXCLUDED.wind_speed_100m_kmh,
+                   solar_radiation_wm2 = EXCLUDED.solar_radiation_wm2""",
+            rows,
+        )
+    return len(rows)
+
+
+def load_data():
+    with psycopg.connect(**DB) as conn:
+        prices = conn.execute(
+            """SELECT date_trunc('hour', time_utc), AVG(price_eur_mwh)
+               FROM day_ahead_prices GROUP BY 1 ORDER BY 1"""
+        ).fetchall()
+        weather = conn.execute(
+            """SELECT time_utc, temperature_c, wind_speed_100m_kmh, solar_radiation_wm2
+               FROM weather_hourly ORDER BY time_utc"""
+        ).fetchall()
+    df = pd.DataFrame(weather, columns=["time_utc", "temperature_c",
+                                        "wind_speed_100m_kmh", "solar_radiation_wm2"])
+    df["time_utc"] = pd.to_datetime(df["time_utc"], utc=True)
+    df = df.set_index("time_utc").astype(float).asfreq("h")
+    price = pd.Series([float(p) for _, p in prices],
+                      index=pd.to_datetime([t for t, _ in prices], utc=True))
+    df["price_eur_mwh"] = price
+    return df
+
+
+def add_features(df):
+    local = df.index.tz_convert("Europe/Zurich")
+    df["hour"] = local.hour
+    df["day_of_week"] = local.day_of_week
+    df["day"] = local.date
+    df["lag_24"] = df["price_eur_mwh"].shift(24)
+    df["lag_168"] = df["price_eur_mwh"].shift(168)
+    df["mean_prev_day"] = df["lag_24"].rolling(24).mean()
+    df["std_prev_day"] = df["lag_24"].rolling(24).std().clip(lower=5)
+    df["lag_24_diff"] = df["lag_24"] - df["mean_prev_day"]
+    df["lag_168_diff"] = df["lag_168"] - df["mean_prev_day"]
+    df["target"] = df["price_eur_mwh"] - df["mean_prev_day"]
+    return df
+
+
+def forecast_tomorrow(df):
+    tomorrow = (pd.Timestamp.now(tz="Europe/Zurich") + pd.Timedelta(days=1)).date()
+    new = df[df["day"] == tomorrow].copy()
+    if new.empty or new[FEATURES + ["mean_prev_day"]].isna().any().any():
+        raise RuntimeError(f"Missing prices or weather to forecast {tomorrow}")
+
+    known = df.dropna(subset=FEATURES + ["target"])
+    cutoff = known.index.max() - pd.Timedelta(days=28)
+    fit = known[known.index <= cutoff]
+    calib = known[known.index > cutoff].copy()
+
+    for name, q in [("p10", 0.1), ("p50", 0.5), ("p90", 0.9)]:
+        model = lgb.LGBMRegressor(objective="quantile", alpha=q,
+                                  n_estimators=500, learning_rate=0.05, verbose=-1)
+        model.fit(fit[FEATURES], fit["target"] / fit["std_prev_day"])
+        for part in (calib, new):
+            part[name] = model.predict(part[FEATURES]) * part["std_prev_day"] + part["mean_prev_day"]
+
+    price = calib["price_eur_mwh"]
+    miss = np.maximum(calib["p10"] - price, price - calib["p90"]) / calib["std_prev_day"]
+    widen = miss.quantile(0.8)
+    new["p10"] = new["p10"] - widen * new["std_prev_day"]
+    new["p90"] = new["p90"] + widen * new["std_prev_day"]
+    new[["p10", "p50", "p90"]] = np.sort(new[["p10", "p50", "p90"]].to_numpy(), axis=1)
+    return tomorrow, new
+
+
+def save_forecast(new):
+    rows = [(t, float(r.p10), float(r.p50), float(r.p90))
+            for t, r in new[["p10", "p50", "p90"]].iterrows()]
+    with psycopg.connect(**DB) as conn:
+        conn.cursor().executemany(
+            """INSERT INTO forecasts (time_utc, p10, p50, p90)
+               VALUES (%s, %s, %s, %s)
+               ON CONFLICT (time_utc) DO UPDATE
+               SET p10 = EXCLUDED.p10, p50 = EXCLUDED.p50,
+                   p90 = EXCLUDED.p90, created_at = now()""",
+            rows,
+        )
+    return len(rows)
+
+
+if __name__ == "__main__":
+    print("Price rows fetched:", update_prices())
+    print("Weather rows saved:", update_weather())
+    df = add_features(load_data())
+    tomorrow, new = forecast_tomorrow(df)
+    print(f"Forecast for {tomorrow}: {save_forecast(new)} hours saved")
