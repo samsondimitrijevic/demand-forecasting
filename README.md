@@ -28,28 +28,30 @@ An email alert is sent if the job crashes, if forecast quality drops (MAE > 50 E
 
 Time-based split: the model only uses the past to predict the future.
 
-| Model                         | MAE (EUR/MWh) |
-| ----------------------------- | ------------- |
-| Baseline: same hour yesterday | 24.9          |
-| LightGBM                      | **22.0**      |
+| Model                            | MAE (EUR/MWh) |
+| -------------------------------- | ------------- |
+| Baseline: same hour yesterday    | 24.9          |
+| LightGBM average (backtest only) | **22.0**      |
+| LightGBM P50 (runs live)         | 23.4          |
 
 **Ranges:** after rolling calibration, 75% of real prices fall inside P10-P90 (target 80%).
 
 **Battery value test** (1 MW / 2 MWh, one cycle per day, 90% efficiency, wear cost 20 EUR per MWh charged, in CHF):
 
-| Strategy          | Profit after wear | Share of perfect |
-| ----------------- | ----------------- | ---------------- |
-| Perfect foresight | 6,675 CHF         | 100%             |
-| Baseline forecast | 3,981 CHF         | 60%              |
-| LightGBM forecast | 4,789 CHF         | 72%              |
+| Strategy                         | Profit after wear | Share of perfect |
+| -------------------------------- | ----------------- | ---------------- |
+| Perfect foresight                | 6,675 CHF         | 100%             |
+| Baseline forecast                | 3,981 CHF         | 60%              |
+| LightGBM average (backtest only) | 4,789 CHF         | 72%              |
+| LightGBM P50 (runs live)         | 4,025 CHF         | 60%              |
 
-LightGBM improves MAE by 12% but earns 20% more than the baseline. A better forecast matters most when it changes decisions.
+The average model improves MAE by 12% and earns 20% more than the baseline. The live P50 model improves MAE by 6% but earns only 1% more. A lower error does not always mean more profit.
 
 ## Design choices
 
-- **Predict the change, not the level.** Prices in autumn 2026 (200-400 EUR/MWh) were far above anything in training. Trees cannot predict values outside what they have seen (raw-price MAE was 44.1). So the model predicts _price minus yesterday's average_.
+- **Predict the change, not the level.** Prices in autumn 2026 (200-400 EUR/MWh) were far above the usual level in training. Trees cannot predict values outside what they have seen, and the raw-price model did badly (MAE 44.1). So the model predicts _price minus yesterday's average_.
 - **Calibrated ranges.** Raw quantile models were overconfident (53% inside). A rolling 28-day correction widens the range based on recent misses.
-- **Drift monitoring.** `src/drift_report.py` (Evidently) compares the last 28 days with the training period. It flags strong price drift, which the daily accuracy check shows the model still handles.
+- **Drift monitoring.** `src/drift_report.py` (Evidently) compares the last 28 days with the training period. It flags strong price drift. In the backtest, the model still had a lower error than the baseline.
 
 ## Tech stack
 

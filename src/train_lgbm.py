@@ -86,6 +86,14 @@ for name, col in [("Perfect foresight", "price_eur_mwh"),
     total = sum(day_profit(g[col], g["price_eur_mwh"]) for _, g in test.groupby("day"))
     print(f"{name}: {total * EUR_TO_CHF:,.0f} CHF earned after wear")
 
+    
+p50_mae = (test_q["price_eur_mwh"] - test_q["p50"]).abs().mean()
+print(f"P50 (live model): MAE = {p50_mae:.1f} EUR/MWh")
+
+p50_days = test_q.groupby(test_q.index.tz_convert("Europe/Zurich").date)
+p50_total = sum(day_profit(g["p50"], g["price_eur_mwh"]) for _, g in p50_days)
+print(f"P50 (live model): {p50_total * EUR_TO_CHF:,.0f} CHF earned after wear")
+
 rows = [(t, float(r.p10), float(r.p50), float(r.p90))
     for t, r in test_q[["p10", "p50", "p90"]].iterrows()]
 
