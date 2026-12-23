@@ -18,6 +18,7 @@ CREATE TABLE forecasts (
     p10 NUMERIC,
     p50 NUMERIC,
     p90 NUMERIC,
+    avg_model NUMERIC,
     created_at TIMESTAMPTZ DEFAULT now()
 ); 
 
@@ -27,4 +28,12 @@ CREATE TABLE daily_metrics (
     inside_p10_p90 NUMERIC,
     hours INT,
     created_at TIMESTAMPTZ DEFAULT now()
+);
+
+CREATE TABLE model_comparison (
+    day DATE,
+    model TEXT,
+    mae NUMERIC,
+    profit_chf NUMERIC,
+    PRIMARY KEY (day, model)
 );

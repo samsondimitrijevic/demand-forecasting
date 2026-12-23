@@ -6,6 +6,7 @@ import pandas as pd
 import psycopg
 import requests
 from dotenv import load_dotenv
+from battery import EUR_TO_CHF, day_profit
 from fetch_prices import fetch_prices
 
 load_dotenv()
@@ -165,10 +166,55 @@ def check_day(day):
         print(f"ALERT: forecast quality dropped on {day}")
 
 
+def forecast_average(df, tomorrow):
+    known = df[df["day"] < tomorrow].dropna(subset=FEATURES + ["target"])
+    new = df[df["day"] == tomorrow]
+    model = lgb.LGBMRegressor(n_estimators=500, learning_rate=0.05, verbose=-1)
+    model.fit(known[FEATURES], known["target"])
+    prices = model.predict(new[FEATURES]) + new["mean_prev_day"]
+    with psycopg.connect(**DB) as conn:
+        conn.cursor().executemany(
+            "UPDATE forecasts SET avg_model = %s WHERE time_utc = %s",
+            [(float(p), t) for t, p in prices.items()],
+        )
+    return len(prices)
+
+
+def compare_models(df, day):
+    with psycopg.connect(**DB) as conn:
+        rows = conn.execute("SELECT time_utc, p50, avg_model FROM forecasts").fetchall()
+        saved = pd.DataFrame(rows, columns=["time_utc", "p50", "average"])
+        saved["time_utc"] = pd.to_datetime(saved["time_utc"], utc=True)
+        saved = saved.set_index("time_utc").astype(float)
+        real = df[df["day"] == day].join(saved)
+        real["baseline"] = real["lag_24"]
+        real["perfect"] = real["price_eur_mwh"]
+        for name in ["baseline", "p50", "average", "perfect"]:
+            if real[[name, "price_eur_mwh"]].isna().any().any():
+                print(f"Compare {day}: {name} has missing hours, skipped")
+                continue
+            mae = (real["price_eur_mwh"] - real[name]).abs().mean()
+            profit = day_profit(real[name], real["price_eur_mwh"]) * EUR_TO_CHF
+            conn.execute(
+                """INSERT INTO model_comparison (day, model, mae, profit_chf)
+                   VALUES (%s, %s, %s, %s)
+                   ON CONFLICT (day, model) DO UPDATE
+                   SET mae = EXCLUDED.mae, profit_chf = EXCLUDED.profit_chf""",
+                (day, name, float(mae), float(profit)),
+            )
+            print(f"Compare {day}: {name} MAE {mae:.1f}, profit {profit:.0f} CHF")
+
+
 if __name__ == "__main__":
+    yesterday = (pd.Timestamp.now(tz="Europe/Zurich") - pd.Timedelta(days=1)).date()
     print("Price rows fetched:", update_prices())
     print("Weather rows saved:", update_weather())
-    check_day((pd.Timestamp.now(tz="Europe/Zurich") - pd.Timedelta(days=1)).date())
+    check_day(yesterday)
     df = add_features(load_data())
     tomorrow, new = forecast_tomorrow(df)
     print(f"Forecast for {tomorrow}: {save_forecast(new)} hours saved")
+    try:
+        print(f"Average model for {tomorrow}: {forecast_average(df, tomorrow)} hours saved")
+        compare_models(df, yesterday)
+    except Exception as error:
+        print(f"ALERT: average model problem: {error}")
