@@ -47,11 +47,18 @@ Time-based split: the model only uses the past to predict the future.
 
 The average model improves MAE by 12% and earns 20% more than the baseline. The live P50 model improves MAE by 6% but earns only 1% more. A lower error does not always mean more profit.
 
-## First live day (22 Dec 2026)
+## First live days (22 and 23 Dec 2026)
 
 ![Live forecast and real prices](docs/live_2026-12-22.png)
 
-The live model lost to the baseline: MAE 30.9 against 20.0 EUR/MWh, with 46% of hours inside P10-P90. It got the shape of the day right, but the level was too high because the average price fell from 206 to 186 EUR/MWh in one day. One day is too short to judge a model.
+![Live forecast and real prices](docs/live_2026-12-23.png)
+
+| Live day    | Model MAE | Baseline MAE | Inside P10-P90 |
+| ----------- | --------- | ------------ | -------------- |
+| 22 Dec 2026 | 30.9      | 20.0         | 46%            |
+| 23 Dec 2026 | 15.8      | 10.1         | 100%           |
+
+The live model lost to the baseline on both days. It got the shape of the day right, but the level was too high. On 22 December the average price fell from 206 to 186 EUR/MWh in one day. On 23 December prices stayed close to the day before, which is easy for the baseline. Two days are too short to judge a model.
 
 ## Design choices
 
