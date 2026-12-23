@@ -11,13 +11,16 @@ URL = "https://api.energy-charts.info/price"
 
 def fetch_prices(start, end):
     params = {"bzn": "CH", "start": start, "end": end}
-    for attempt in range(5):
-        response = requests.get(URL, params=params, timeout=60)
-        if response.status_code != 429:
+    for attempt in range(1, 6):
+        try:
+            response = requests.get(URL, params=params, timeout=60)
+            response.raise_for_status()
             break
-        print("Too many requests, waiting 60 seconds...")
-        time.sleep(60)
-    response.raise_for_status()
+        except requests.exceptions.RequestException:
+            if attempt == 5:
+                raise
+            print(f"Price website problem, try {attempt} of 5. Waiting 2 minutes...")
+            time.sleep(120)
     data = response.json()
     df = pd.DataFrame({
         "time_utc": pd.to_datetime(data["unix_seconds"], unit="s", utc=True),
