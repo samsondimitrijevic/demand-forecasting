@@ -47,6 +47,12 @@ Time-based split: the model only uses the past to predict the future.
 
 The average model improves MAE by 12% and earns 20% more than the baseline. The live P50 model improves MAE by 6% but earns only 1% more. A lower error does not always mean more profit.
 
+## First live day (22 Dec 2026)
+
+![Live forecast and real prices](docs/live_2026-12-22.png)
+
+The live model lost to the baseline: MAE 30.9 against 20.0 EUR/MWh, with 46% of hours inside P10-P90. It got the shape of the day right, but the level was too high because the average price fell from 206 to 186 EUR/MWh in one day. One day is too short to judge a model.
+
 ## Design choices
 
 - **Predict the change, not the level.** Prices in autumn 2026 (200-400 EUR/MWh) were far above the usual level in training. Trees cannot predict values outside what they have seen, and the raw-price model did badly (MAE 44.1). So the model predicts _price minus yesterday's average_.
@@ -84,3 +90,5 @@ Database password goes in a `.env` file (not committed).
 
 - The backtest uses observed weather. The live job uses weather forecasts, so live accuracy may be a little worse.
 - One bidding zone (CH), one weather point (Zurich).
+
+- One price source (Energy-Charts). When it is down for more than about 13 minutes, the job fails and sends an alert. This happened on 23 Dec 2026. Next step: add a second source.
