@@ -7,6 +7,25 @@ from dotenv import load_dotenv
 load_dotenv()
 
 URL = "https://api.energy-charts.info/price"
+BACKUP_URL = "https://www.smard.de/app/chart_data/259/DE"
+
+
+def fetch_backup(start, end):
+    first = pd.Timestamp(start, tz="Europe/Zurich")
+    last = pd.Timestamp(end, tz="Europe/Zurich") + pd.Timedelta(days=1)
+    response = requests.get(f"{BACKUP_URL}/index_quarterhour.json", timeout=60)
+    response.raise_for_status()
+    rows = []
+    for week in response.json()["timestamps"]:
+        week_start = pd.Timestamp(week, unit="ms", tz="UTC")
+        if week_start < last and week_start + pd.Timedelta(days=8) > first:
+            response = requests.get(f"{BACKUP_URL}/259_DE_quarterhour_{week}.json", timeout=60)
+            response.raise_for_status()
+            rows += response.json()["series"]
+    df = pd.DataFrame(rows, columns=["time_utc", "price_eur_mwh"])
+    df["time_utc"] = pd.to_datetime(df["time_utc"], unit="ms", utc=True)
+    df = df[(df["time_utc"] >= first) & (df["time_utc"] < last)]
+    return df.dropna()
 
 
 def fetch_prices(start, end):
@@ -18,7 +37,8 @@ def fetch_prices(start, end):
             break
         except requests.exceptions.RequestException:
             if attempt == 5:
-                raise
+                print("Energy-Charts is down. Using the backup website: SMARD")
+                return fetch_backup(start, end)
             print(f"Price website problem, try {attempt} of 5. Waiting 2 minutes...")
             time.sleep(120)
     data = response.json()
