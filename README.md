@@ -8,6 +8,7 @@ The job runs every day on AWS, checks its own accuracy, and sends an email when 
 ```mermaid
 flowchart LR
     A[Energy-Charts<br>CH prices] --> J
+    A2[SMARD<br>backup CH prices] -.-> J
     B[Open-Meteo<br>weather] --> J
     S[EventBridge Scheduler<br>daily 10:00 Zurich] --> J[ECS Fargate job<br>Docker image from ECR]
     J --> D[(RDS PostgreSQL)]
@@ -97,5 +98,5 @@ Database password goes in a `.env` file (not committed).
 
 - The backtest uses observed weather. The live job uses weather forecasts, so live accuracy may be a little worse.
 - One bidding zone (CH), one weather point (Zurich).
-
-- One price source (Energy-Charts). When it is down for more than about 13 minutes, the job fails and sends an alert. This happened on 23 Dec 2026. Next step: add a second source.
+- Two price sources: Energy-Charts, then SMARD as a backup after 5 failed tries. Added on 25 Dec 2026, when Energy-Charts was down. SMARD data: Bundesnetzagentur | SMARD.de, licence CC BY 4.0.
+- The model does not know public holidays. On 24 Dec 2026 prices fell quickly and only 25% of hours were inside P10-P90. Next step: test a holiday feature on past data.
