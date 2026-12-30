@@ -106,10 +106,10 @@ def forecast_tomorrow(df):
     calib = known[known.index > cutoff].copy()
 
     for name, q in [("p10", 0.1), ("p50", 0.5), ("p90", 0.9)]:
-        model = lgb.LGBMRegressor(objective="quantile", alpha=q,
-                                  n_estimators=500, learning_rate=0.05, verbose=-1)
-        model.fit(fit[FEATURES], fit["target"] / fit["std_prev_day"])
-        for part in (calib, new):
+        for train, part in [(fit, calib), (known, new)]:
+            model = lgb.LGBMRegressor(objective="quantile", alpha=q,
+                                      n_estimators=500, learning_rate=0.05, verbose=-1)
+            model.fit(train[FEATURES], train["target"] / train["std_prev_day"])
             part[name] = model.predict(part[FEATURES]) * part["std_prev_day"] + part["mean_prev_day"]
 
     price = calib["price_eur_mwh"]
@@ -139,19 +139,19 @@ def save_forecast(new):
 def check_day(day):
     with psycopg.connect(**DB) as conn:
         rows = conn.execute(
-            """SELECT f.p10, f.p50, f.p90, AVG(p.price_eur_mwh)
+            """SELECT f.p10, COALESCE(f.avg_model, f.p50), f.p90, AVG(p.price_eur_mwh)
                FROM forecasts f
                JOIN day_ahead_prices p
                  ON date_trunc('hour', p.time_utc) = f.time_utc
-               WHERE (f.time_utc AT TIME ZONE 'Europe/Zurich')::date = %s
-               GROUP BY f.time_utc, f.p10, f.p50, f.p90""",
+                 WHERE (f.time_utc AT TIME ZONE 'Europe/Zurich')::date = %s
+              GROUP BY f.time_utc, f.p10, f.p50, f.p90, f.avg_model""",
             (day,),
         ).fetchall()
         if not rows:
             print(f"No forecast to check for {day}")
             return
-        df = pd.DataFrame(rows, columns=["p10", "p50", "p90", "price"]).astype(float)
-        mae = (df["price"] - df["p50"]).abs().mean()
+        df = pd.DataFrame(rows, columns=["p10", "main", "p90", "price"]).astype(float)
+        mae = (df["price"] - df["main"]).abs().mean()
         inside = ((df["price"] >= df["p10"]) & (df["price"] <= df["p90"])).mean()
         conn.execute(
             """INSERT INTO daily_metrics (day, mae, inside_p10_p90, hours)

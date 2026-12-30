@@ -19,7 +19,7 @@ def health():
 def forecast(day: date):
     with psycopg.connect(host=os.getenv("DB_HOST", "localhost"), dbname="energy", user="postgres") as conn:
         rows = conn.execute(
-            """SELECT time_utc, p10, p50, p90 FROM forecasts
+            """SELECT time_utc, COALESCE(avg_model, p50), p10, p50, p90 FROM forecasts
                WHERE (time_utc AT TIME ZONE 'Europe/Zurich')::date = %s
                ORDER BY time_utc""",
             (day,),
@@ -27,7 +27,7 @@ def forecast(day: date):
     if not rows:
         raise HTTPException(status_code=404, detail="No forecast for this day")
     return [
-         {"time": t, "p10": round(float(p10), 1),
+         {"time": t, "forecast": round(float(main), 1), "p10": round(float(p10), 1),
          "p50": round(float(p50), 1), "p90": round(float(p90), 1)}
-        for t, p10, p50, p90 in rows
+        for t, main, p10, p50, p90 in rows
     ]
