@@ -20,8 +20,8 @@ flowchart LR
 Every day the job:
 
 1. loads the latest prices and weather into PostgreSQL,
-2. grades yesterday's forecast (MAE and share of hours inside P10-P90) and saves it in `daily_metrics`,
-3. trains quantile LightGBM models and saves tomorrow's P10 / P50 / P90.
+2. grades yesterday's main forecast (MAE and share of hours inside P10-P90) and saves it in `daily_metrics`,
+3. trains the LightGBM models and saves tomorrow's main forecast (average model) and range (P10 / P50 / P90).
 
 An email alert is sent if the job crashes, if forecast quality drops (MAE > 50 EUR/MWh or fewer than 50% of hours inside the range), or if the job does not run for a day.
 
@@ -32,8 +32,8 @@ Time-based split: the model only uses the past to predict the future.
 | Model                            | MAE (EUR/MWh) |
 | -------------------------------- | ------------- |
 | Baseline: same hour yesterday    | 24.9          |
-| LightGBM average (backtest only) | **22.0**      |
-| LightGBM P50 (runs live)         | 23.4          |
+| LightGBM average (main forecast) | **22.0**      |
+| LightGBM P50 (old main forecast) | 23.4          |
 
 **Ranges:** after rolling calibration, 75% of real prices fall inside P10-P90 (target 80%).
 
@@ -43,12 +43,25 @@ Time-based split: the model only uses the past to predict the future.
 | -------------------------------- | ----------------- | ---------------- |
 | Perfect foresight                | 6,675 CHF         | 100%             |
 | Baseline forecast                | 3,981 CHF         | 60%              |
-| LightGBM average (backtest only) | 4,789 CHF         | 72%              |
-| LightGBM P50 (runs live)         | 4,025 CHF         | 60%              |
+| LightGBM average (main forecast) | 4,789 CHF         | 72%              |
+| LightGBM P50 (old main forecast) | 4,025 CHF         | 60%              |
 
-The average model improves MAE by 12% and earns 20% more than the baseline. The live P50 model improves MAE by 6% but earns only 1% more. A lower error does not always mean more profit.
+The average model improves MAE by 12% and earns 20% more than the baseline. P50 improves MAE by 6% but earns only 1% more. A lower error does not always mean more profit.
 
-## First live days (22 and 23 Dec 2026)
+## Model change (from the 31 Dec 2026 run)
+
+I replayed the daily job on 88 past days (1 Oct - 27 Dec 2026), retraining every day:
+
+| Model                                 | MAE (EUR/MWh) | Simulated profit |
+| ------------------------------------- | ------------- | ---------------- |
+| Baseline                              | 24.4          | 3,982 CHF        |
+| P50, old version                      | 22.8          | 4,506 CHF        |
+| P50, also trained on the last 28 days | 22.0          | 4,611 CHF        |
+| Average model                         | **20.8**      | **4,737 CHF**    |
+
+So the average model is now the main forecast, and P10 / P50 / P90 also learn from the last 28 days.
+
+## First live days (22 and 23 Dec 2026, with P50 as main forecast)
 
 ![Live forecast and real prices](docs/live_2026-12-22.png)
 
@@ -99,4 +112,4 @@ Database password goes in a `.env` file (not committed).
 - The backtest uses observed weather. The live job uses weather forecasts, so live accuracy may be a little worse.
 - One bidding zone (CH), one weather point (Zurich).
 - Two price sources: Energy-Charts, then SMARD as a backup after 5 failed tries. Added on 25 Dec 2026, when Energy-Charts was down. SMARD data: Bundesnetzagentur | SMARD.de, licence CC BY 4.0.
-- The model does not know public holidays. On 24 Dec 2026 prices fell quickly and only 25% of hours were inside P10-P90. Next step: test a holiday feature on past data.
+- The model does not know public holidays. On 24 Dec 2026 only 25% of hours were inside P10-P90. A test on 11 past holidays (treated as Sundays) helped on 5 days and hurt on 6, so this change is not live.
